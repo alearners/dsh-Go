@@ -1,0 +1,31 @@
+name: sync-upstream
+
+on:
+  schedule:
+    # 每三天 UTC 00:30 运行（北京时间 08:30）
+    - cron: "30 0 */3 * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure upstream remote
+        run: |
+          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
+          git fetch upstream main
+
+      - name: Fast-forward main to upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git merge --ff-only upstream/main
+          git push origin main
