@@ -17,6 +17,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # 优先用专用 PAT（含 workflow scope）；未配置时回退内置 GITHUB_TOKEN
+          token: ${{ secrets.SYNC_PAT || github.token }}
 
       - name: Configure upstream remote
         run: |
