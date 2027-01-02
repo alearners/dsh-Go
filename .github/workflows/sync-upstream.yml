@@ -2,32 +2,71 @@ name: sync-upstream
 
 on:
   schedule:
-    # 每三天 UTC 00:30 运行（北京时间 08:30）
-    - cron: "30 0 */3 * *"
+    - cron: '30 0 */3 * *'
   workflow_dispatch: {}
 
 permissions:
   contents: write
 
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout fork
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          # 优先用专用 PAT（含 workflow scope）；未配置时回退内置 GITHUB_TOKEN
+          # 配了带 workflow scope 的 PAT 就完整同步；没配则回退内置令牌
           token: ${{ secrets.SYNC_PAT || github.token }}
 
-      - name: Configure upstream remote
-        run: |
-          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
-          git fetch upstream main
-
-      - name: Merge upstream main into fork
+      - name: Configure git and upstream
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git merge upstream/main --no-edit
-          git push origin main
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
+          git fetch upstream main --tags --quiet
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "上游无新提交，跳过"
+            exit 0
+          fi
+          if ! git merge upstream/main --no-edit; then
+            echo "::error::与上游存在合并冲突，需要人工处理"
+            exit 1
+          fi
+          echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+
+      - name: Push (fallback keeps fork workflow files)
+        if: steps.merge.outputs.up_to_date == 'false'
+        run: |
+          if out=$(git push origin "HEAD:main" 2>&1); then
+            echo "$out"
+            exit 0
+          fi
+          echo "$out"
+          if echo "$out" | grep -q 'without `workflows` permission'; then
+            echo "::warning::内置令牌没有 workflow 写权限，改为保留 fork 自己的 .github/workflows 后重试"
+            git checkout HEAD^1 -- .github/workflows
+            comm -13 \
+              <(git ls-tree -r --name-only HEAD^1 -- .github/workflows | sort) \
+              <(git ls-tree -r --name-only HEAD -- .github/workflows | sort) \
+              | while read -r f; do [ -n "$f" ] && git rm -q "$f"; done
+            git commit --amend --no-edit
+            git push origin "HEAD:main"
+          else
+            exit 1
+          fi
+
+      - name: Push tags
+        if: steps.merge.outputs.up_to_date == 'false'
+        continue-on-error: true
+        run: git push origin --tags
